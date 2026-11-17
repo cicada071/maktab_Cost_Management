@@ -1,8 +1,12 @@
 from sqlalchemy import create_engine, ForeignKey
 from sqlalchemy.orm import sessionmaker, declarative_base, Mapped, mapped_column, relationship
+from pathlib import Path
 from datetime import datetime
 
-engine = create_engine('sqlite:///database.db')
+BASE_DIR = Path(__file__).resolve().parent.parent
+DATABASE_PATH = BASE_DIR / "database.db"
+
+engine = create_engine(f'sqlite:///{DATABASE_PATH}')
 Base = declarative_base()
 SessionLocal = sessionmaker(bind=engine,
                             autoflush=False,

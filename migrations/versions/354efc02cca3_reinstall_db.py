@@ -1,8 +1,8 @@
-"""born db
+"""reinstall db
 
-Revision ID: a312e468974d
+Revision ID: 354efc02cca3
 Revises: 
-Create Date: 2026-11-15 10:27:38.176938
+Create Date: 2026-11-17 13:04:22.280293
 
 """
 from typing import Sequence, Union
@@ -12,7 +12,7 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision: str = 'a312e468974d'
+revision: str = '354efc02cca3'
 down_revision: Union[str, Sequence[str], None] = None
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None

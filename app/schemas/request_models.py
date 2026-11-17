@@ -1,10 +1,18 @@
 from pydantic import BaseModel, field_validator
 
-class ContCreate(BaseModel):
+# ---< User managment >---
+class CreateUser(BaseModel):
+    name : str
+
+
+
+
+# ---< Cost managment >---
+class CostCreate(BaseModel):
     description : str | None = None
     amount : float
 
-class ContUpdate(BaseModel):
+class CostUpdate(BaseModel):
     description: str | None = None
     amount: float | None = None
 
