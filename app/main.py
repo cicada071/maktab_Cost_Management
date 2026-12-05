@@ -1,10 +1,11 @@
 import uvicorn
 from fastapi import FastAPI, HTTPException, status, Depends
-from sqlalchemy import func, update
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.schemas import request_models, response_models
-from database.model import get_db, User, Cost
+from app.database.model import get_db, User, Cost
+from verify import password, auth
 
 app = FastAPI(title="Cont Managment App")
 
@@ -15,7 +16,8 @@ app = FastAPI(title="Cont Managment App")
           response_model=response_models.UserResponse)
 def create_user(client: request_models.CreateUser,
                 db: Session = Depends(get_db)):
-    user = User(name=client.name)
+    hash_password = password.hash_password(client.password)
+    user = User(username=client.username, password=hash_password)
     db.add(user)
     db.commit()
     db.refresh(user)
@@ -26,23 +28,69 @@ def create_user(client: request_models.CreateUser,
     }
 
 
-# Create cost
-@app.post("/users/{user_id}/costs",
-          status_code=status.HTTP_201_CREATED,
-          response_model=response_models.CostResponse)
-def create_cost(cost: request_models.CostCreate,
-                user_id: int,
-                db: Session = Depends(get_db)):
-    user = db.query(User).where(User.id == user_id).first()
+# Login user
+@app.post("/users/login",
+          response_model=response_models.LoginResponse)
+def login_user(client: request_models.CreateUser,
+               db: Session = Depends(get_db)):
+    user = db.query(User).where(User.username == client.username).first()
+
+    if not user or not password.verify_password(client.password, user.password):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid username or password"
+        )
+
+    return {
+        "message": "Logged in successfully.",
+        "data": {
+            "access_token": auth.create_access_token(user),
+            "refresh_token": auth.create_refresh_token(user),
+            "token_type": "bearer"
+        }
+    }
+
+
+# Refresh token
+@app.get("/users/refresh-token",
+         response_model=response_models.AccessTokenResponse)
+def refresh_user_token(refresh_token=Depends(auth.security),
+                       db: Session = Depends(get_db)):
+    payload = auth.decode_token(refresh_token)
+
+    if payload["type"] != "refresh":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Refresh token required"
+        )
+
+    user = db.query(User).filter(User.id == payload["sub"]).first()
 
     if user is None:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="User not found"
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="User not found!"
         )
 
+    return {
+        "message": "Token successfully refreshed.",
+        "data": {
+            "access_token": auth.create_access_token(user),
+            "token_type": "bearer"
+        }
+    }
+
+
+# Create cost
+@app.post("/costs",
+          status_code=status.HTTP_201_CREATED,
+          response_model=response_models.CostResponse)
+def create_cost(cost: request_models.CostCreate,
+                user=Depends(auth.select_user),
+                db: Session = Depends(get_db)):
+
     instance = Cost(
-        user_id=user_id,
+        user_id=user.id,
         description=cost.description,
         amount=cost.amount
     )
@@ -58,72 +106,29 @@ def create_cost(cost: request_models.CostCreate,
 
 
 # Read user's costs
-@app.get("/users/{user_id}/costs",
-         response_model=response_models.CostResponse)
-def read_user_costs(user_id: int,
-                    cost_id: int | None = None,
-                    db: Session = Depends(get_db)):
-    user = db.query(User).where(User.id == user_id).first()
-
-    if user is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="User not found"
-        )
-
-    result = user.costs
-
-    if cost_id is not None:
-        result = db.query(Cost).where(
-            Cost.user_id == user_id,
-            Cost.id == cost_id
-        ).first()
-
-    if not result:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="No such cost"
-        )
-
-    return {
-        "message": "Cost found successfully.",
-        "data": result
-    }
-
-
-# Search costs
 @app.get("/costs",
-         response_model=response_models.CostResponse)
-def search_costs(user_id: int | None = None,
-                 cost_id: int | None = None,
-                 description: str | None = None,
-                 amount: float | None = None,
-                 db: Session = Depends(get_db)):
+         response_model=response_models.CostListResponse)
+def read_user_costs(cost_id: int | None = None,
+                    description: str | None = None,
+                    amount: float | None = None,
+                    user=Depends(auth.select_user),
+                    db: Session = Depends(get_db)):
 
-    filters = []
-
-    if user_id is not None:
-        filters.append(Cost.user_id == user_id)
+    query = db.query(Cost).filter(Cost.user_id == user.id)
 
     if cost_id is not None:
-        filters.append(Cost.id == cost_id)
+        query = query.filter(Cost.id == cost_id)
 
     if description is not None:
-        filters.append(Cost.description.ilike(f"%{description}%"))
+        query = query.filter(Cost.description.ilike(f"%{description}%"))
 
     if amount is not None:
-        filters.append(func.abs(Cost.amount - amount) < 200000)
+        query = query.filter(func.abs(Cost.amount - amount) < 200000)
 
-    result = db.query(Cost).where(*filters).all()
-
-    if not result:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="No such cost"
-        )
+    result = query.all()
 
     return {
-        "message": "Cost found successfully.",
+        "message": "Costs found successfully.",
         "data": result
     }
 
@@ -133,9 +138,13 @@ def search_costs(user_id: int | None = None,
            response_model=response_models.CostResponse)
 def update_cost(cost_id: int,
                 cost: request_models.CostUpdate,
+                user=Depends(auth.select_user),
                 db: Session = Depends(get_db)):
 
-    instance = db.get(Cost, cost_id)
+    instance = db.query(Cost).filter(
+        Cost.id == cost_id,
+        Cost.user_id == user.id
+    ).first()
 
     if instance is None:
         raise HTTPException(
@@ -151,11 +160,8 @@ def update_cost(cost_id: int,
             detail="No fields provided for update."
         )
 
-    db.execute(
-        update(Cost)
-        .where(Cost.id == cost_id)
-        .values(values)
-    )
+    for key, value in values.items():
+        setattr(instance, key, value)
 
     db.commit()
     db.refresh(instance)
@@ -170,9 +176,13 @@ def update_cost(cost_id: int,
 @app.delete("/costs/{cost_id}",
             response_model=response_models.BaseResponse)
 def delete_cost(cost_id: int,
+                user=Depends(auth.select_user),
                 db: Session = Depends(get_db)):
 
-    instance = db.get(Cost, cost_id)
+    instance = db.query(Cost).filter(
+        Cost.id == cost_id,
+        Cost.user_id == user.id
+    ).first()
 
     if instance is None:
         raise HTTPException(

@@ -1,8 +1,13 @@
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, field_validator, Field
 
 # ---< User managment >---
 class CreateUser(BaseModel):
-    name : str
+    username : str = Field(min_length=4, max_length=12, pattern=r"^[a-zA-Z0-9_]+$")
+    password : str = Field(min_length=8, max_length=32, pattern=r"^[a-zA-Z0-9@#*_-]+$")
+
+class loginUser(BaseModel):
+    username : str = Field(min_length=4, max_length=12, pattern=r"^[a-zA-Z0-9_]+$")
+    password : str = Field(min_length=8, max_length=32, pattern=r"^[a-zA-Z0-9@#*_-]+$")
 
 
 
