@@ -1,13 +1,13 @@
 import jwt
 from datetime import datetime, timedelta
+from fastapi import HTTPException, status, Depends, Cookie
 from fastapi.security import HTTPBearer
-from fastapi import HTTPException, status, Depends
 
 from app.database import model
 from app.config import settings
 from app.database.model import get_db
 
-security = HTTPBearer()
+security = HTTPBearer(auto_error=False)
 secret_key = settings.SECRET_KEY
 algo = "HS256"
 
@@ -37,7 +37,6 @@ def create_refresh_token(user:model.User):
 
 #==> token decoders
 def decode_token(token):
-    token = token.credentials
     try:
         payload = jwt.decode(
             token,
@@ -58,7 +57,17 @@ def decode_token(token):
         )
 
 #==> check token with database and return user obj
-def select_user(token=Depends(security), db=Depends(get_db)):
+def select_user(credentials=Depends(security),
+                access_token = Cookie(None),
+                db=Depends(get_db)):
+    if credentials:
+        token = credentials.credentials
+    elif access_token:
+        token = access_token
+    else:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
+                            detail="Not authenticated")
+
     payload = decode_token(token)
 
     if payload["type"] != "access":

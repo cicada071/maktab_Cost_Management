@@ -1,11 +1,12 @@
 import uvicorn
-from fastapi import FastAPI, HTTPException, status, Depends
+from fastapi import FastAPI, HTTPException, status, Depends, Response, Cookie
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.schemas import request_models, response_models
 from app.database.model import get_db, User, Cost
 from verify import password, auth
+from app.config import settings
 
 app = FastAPI(title="Cont Managment App")
 
@@ -32,6 +33,7 @@ def create_user(client: request_models.CreateUser,
 @app.post("/users/login",
           response_model=response_models.LoginResponse)
 def login_user(client: request_models.CreateUser,
+               response: Response,
                db: Session = Depends(get_db)):
     user = db.query(User).where(User.username == client.username).first()
 
@@ -41,6 +43,24 @@ def login_user(client: request_models.CreateUser,
             detail="Invalid username or password"
         )
 
+    access_token = auth.create_access_token(user)
+    refresh_token = auth.create_refresh_token(user)
+
+    response.set_cookie(
+        key="access_token",
+        value=access_token,
+        httponly=True,
+        samesite="lax",
+        max_age=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60
+    )
+
+    response.set_cookie(
+        key="refresh_token",
+        value=refresh_token,
+        httponly=True,
+        samesite="lax",
+        max_age=settings.REFRESH_TOKEN_EXPIRE_DAYS * 24 * 60 * 60
+    )
     return {
         "message": "Logged in successfully.",
         "data": {
@@ -54,9 +74,18 @@ def login_user(client: request_models.CreateUser,
 # Refresh token
 @app.get("/users/refresh-token",
          response_model=response_models.AccessTokenResponse)
-def refresh_user_token(refresh_token=Depends(auth.security),
+def refresh_user_token(response: Response,
+                       credentials=Depends(auth.security),
+                       refresh_token=Cookie(None),
                        db: Session = Depends(get_db)):
-    payload = auth.decode_token(refresh_token)
+    if credentials:
+        token = credentials.credentials
+    elif refresh_token:
+        token = refresh_token
+    else:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
+                            detail="Not authenticated")
+    payload = auth.decode_token(token)
 
     if payload["type"] != "refresh":
         raise HTTPException(
@@ -72,10 +101,19 @@ def refresh_user_token(refresh_token=Depends(auth.security),
             detail="User not found!"
         )
 
+    access_token = auth.create_access_token(user)
+    response.set_cookie(
+        key="access_token",
+        value=access_token,
+        httponly=True,
+        samesite="lax",
+        max_age=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60
+    )
+
     return {
         "message": "Token successfully refreshed.",
         "data": {
-            "access_token": auth.create_access_token(user),
+            "access_token": access_token,
             "token_type": "bearer"
         }
     }
@@ -107,7 +145,7 @@ def create_cost(cost: request_models.CostCreate,
 
 # Read user's costs
 @app.get("/costs",
-         response_model=response_models.CostListResponse)
+         response_model=response_models.CostResponse)
 def read_user_costs(cost_id: int | None = None,
                     description: str | None = None,
                     amount: float | None = None,
